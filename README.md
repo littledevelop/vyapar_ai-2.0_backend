@@ -11,6 +11,8 @@ Deploy this repository's `render.yaml` as a Render Blueprint. It creates:
 
 Set `FRONTEND_URL` in the API service to the exact Vercel origin. The database host and generated password are referenced from the private MySQL service; they are not committed to this repository.
 
+For an existing database, run `database/render-mysql/migrations/001-add-demo-flag.sql` once before deploying the updated API. The Blueprint enables `ENABLE_DEMO_LOGIN`; set the same variable to `true` manually if the API service is not managed by this Blueprint. Public demo sign-in uses a separate, read-only account and never writes to customer accounts.
+
 The MySQL service is self-managed and its compute plan and disk are billable. Configure regular logical backups with `mysqldump`; do not rely on disk snapshots alone to restore a live database. Existing local database records are not copied automatically.
 
 Add `OPENAI_API_KEY` to the API service's secret environment variables only if you want the OpenAI-backed assistant features.

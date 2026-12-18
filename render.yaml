@@ -29,6 +29,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: ENABLE_DEMO_LOGIN
+        value: "true"
       - key: FRONTEND_URL
         sync: false
       - key: DB_HOST

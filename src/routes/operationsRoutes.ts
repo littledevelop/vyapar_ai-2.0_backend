@@ -5,7 +5,10 @@ import type {
   RowDataPacket,
 } from "mysql2/promise";
 import pool from "../config/db.js";
-import { requireAuth } from "../middleware/auth.js";
+import {
+  requireAuth,
+  requireWritableAccount,
+} from "../middleware/auth.js";
 
 const router = Router();
 
@@ -151,6 +154,7 @@ router.get(
 router.put(
   "/cash-balance",
   requireAuth,
+  requireWritableAccount,
   async (req: Request, res: Response): Promise<void> => {
     const body: unknown = req.body;
     if (!isRecord(body)) {
@@ -197,6 +201,7 @@ router.put(
 router.post(
   "/products",
   requireAuth,
+  requireWritableAccount,
   async (req: Request, res: Response): Promise<void> => {
     const body: unknown = req.body;
     if (!isRecord(body)) {
@@ -251,6 +256,7 @@ router.post(
 router.post(
   "/transactions",
   requireAuth,
+  requireWritableAccount,
   async (req: Request, res: Response): Promise<void> => {
     const body: unknown = req.body;
     if (!isRecord(body)) {

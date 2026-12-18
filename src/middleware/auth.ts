@@ -5,6 +5,7 @@ import pool from "../config/db.js";
 
 type SessionRow = RowDataPacket & {
   user_id: number | string;
+  is_demo: number | string | boolean;
 };
 
 export function hashSessionToken(token: string): string {
@@ -31,9 +32,10 @@ export async function requireAuth(
 
   try {
     const [rows] = await pool.execute<SessionRow[]>(
-      `SELECT user_id
-       FROM auth_sessions
-       WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP
+      `SELECT sessions.user_id, users.is_demo
+       FROM auth_sessions AS sessions
+       INNER JOIN users ON users.id = sessions.user_id
+       WHERE sessions.token_hash = ? AND sessions.expires_at > CURRENT_TIMESTAMP
        LIMIT 1`,
       [tokenHash]
     );
@@ -56,6 +58,7 @@ export async function requireAuth(
     }
 
     res.locals.authUserId = userId;
+    res.locals.authIsDemo = Number(rows[0].is_demo) === 1;
     res.locals.authTokenHash = tokenHash;
     next();
   } catch (error) {
@@ -65,4 +68,20 @@ export async function requireAuth(
       message: "Unable to verify your session.",
     });
   }
+}
+
+export function requireWritableAccount(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  if (res.locals.authIsDemo !== false) {
+    res.status(403).json({
+      success: false,
+      message: "Demo accounts are read-only. Changes are not saved.",
+    });
+    return;
+  }
+
+  next();
 }

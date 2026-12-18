@@ -6,7 +6,14 @@ import {
 import { Router, type Request, type Response } from "express";
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import pool from "../config/db.js";
-import { hashSessionToken, requireAuth } from "../middleware/auth.js";
+import {
+  isDemoLoginEnabled,
+  PUBLIC_DEMO_EMAIL,
+} from "../config/demoAccess.js";
+import {
+  hashSessionToken,
+  requireAuth,
+} from "../middleware/auth.js";
 
 const router = Router();
 const SESSION_TTL_HOURS = 12;
@@ -17,6 +24,7 @@ type UserRow = RowDataPacket & {
   email: string;
   business_name: string | null;
   password_hash: string | null;
+  is_demo: number | string | boolean;
 };
 
 type AuthUser = {
@@ -24,6 +32,7 @@ type AuthUser = {
   name: string;
   businessName: string;
   email: string;
+  isDemo: boolean;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -77,6 +86,7 @@ function toAuthUser(row: UserRow): AuthUser {
     name: row.name,
     businessName: row.business_name || "My Shop",
     email: row.email,
+    isDemo: Number(row.is_demo) === 1,
   };
 }
 
@@ -91,6 +101,46 @@ async function createSession(
     [userId, hashSessionToken(token), SESSION_TTL_HOURS]
   );
   return token;
+}
+
+async function seedDemoWorkspace(
+  connection: PoolConnection,
+  userId: number
+): Promise<void> {
+  const [teaProduct] = await connection.execute<ResultSetHeader>(
+    `INSERT INTO products (user_id, name, unit, opening_stock, low_stock_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [userId, "Tea packets", "packets", 8, 10]
+  );
+  const [riceProduct] = await connection.execute<ResultSetHeader>(
+    `INSERT INTO products (user_id, name, unit, opening_stock, low_stock_at)
+     VALUES (?, ?, ?, ?, ?)`,
+    [userId, "Rice bags", "bags", 20, 5]
+  );
+
+  await connection.execute(
+    `INSERT INTO business_transactions
+       (user_id, product_id, transaction_type, transaction_date, amount, description, quantity)
+     VALUES (?, ?, 'SALE', CURRENT_DATE(), ?, ?, ?)`,
+    [userId, riceProduct.insertId, 12000, "Daily shop sales", 2]
+  );
+  await connection.execute(
+    `INSERT INTO business_transactions
+       (user_id, product_id, transaction_type, transaction_date, amount, description, quantity)
+     VALUES (?, ?, 'PURCHASE', CURRENT_DATE(), ?, ?, ?)`,
+    [userId, teaProduct.insertId, 4500, "Tea stock purchase", 10]
+  );
+  await connection.execute(
+    `INSERT INTO business_transactions
+       (user_id, product_id, transaction_type, transaction_date, amount, description)
+     VALUES (?, NULL, 'EXPENSE', CURRENT_DATE(), ?, ?)`,
+    [userId, 750, "Electricity bill"]
+  );
+  await connection.execute(
+    `INSERT INTO cash_settings (user_id, opening_balance, effective_date)
+     VALUES (?, ?, CURRENT_DATE())`,
+    [userId, 10000]
+  );
 }
 
 function isDuplicateEmail(error: unknown): boolean {
@@ -129,6 +179,14 @@ router.post("/auth/register", async (req: Request, res: Response) => {
     return;
   }
 
+  if (email === PUBLIC_DEMO_EMAIL) {
+    res.status(409).json({
+      success: false,
+      message: "That email address is reserved for the read-only demo account.",
+    });
+    return;
+  }
+
   let connection: PoolConnection | undefined;
   let transactionStarted = false;
   try {
@@ -157,6 +215,7 @@ router.post("/auth/register", async (req: Request, res: Response) => {
           name,
           businessName: businessName || "My Shop",
           email,
+          isDemo: false,
         },
       },
     });
@@ -206,7 +265,7 @@ router.post("/auth/login", async (req: Request, res: Response) => {
   try {
     connection = await pool.getConnection();
     const [rows] = await connection.execute<UserRow[]>(
-      `SELECT id, name, email, business_name, password_hash
+      `SELECT id, name, email, business_name, password_hash, is_demo
        FROM users WHERE email = ? LIMIT 1`,
       [email]
     );
@@ -242,12 +301,12 @@ router.post("/auth/login", async (req: Request, res: Response) => {
 });
 
 router.post("/auth/demo", async (_req: Request, res: Response) => {
-  if (process.env.NODE_ENV === "production") {
+  if (!isDemoLoginEnabled()) {
     res.status(404).json({ success: false, message: "Demo login is unavailable." });
     return;
   }
 
-  const email = "demo@vyapar.ai";
+  const email = PUBLIC_DEMO_EMAIL;
   let connection: PoolConnection | undefined;
   let transactionStarted = false;
   try {
@@ -256,21 +315,31 @@ router.post("/auth/demo", async (_req: Request, res: Response) => {
     transactionStarted = true;
 
     const [rows] = await connection.execute<UserRow[]>(
-      `SELECT id, name, email, business_name, password_hash
-       FROM users WHERE email = ? LIMIT 1`,
+      `SELECT id, name, email, business_name, password_hash, is_demo
+       FROM users WHERE email = ? LIMIT 1 FOR UPDATE`,
       [email]
     );
 
     let user = rows[0];
+    if (user && Number(user.is_demo) !== 1) {
+      await connection.rollback();
+      transactionStarted = false;
+      res.status(503).json({
+        success: false,
+        message: "Demo sign-in is temporarily unavailable. Please contact the site owner.",
+      });
+      return;
+    }
+
     if (!user) {
       const passwordHash = await hashPassword(randomBytes(32).toString("hex"));
       const [insertResult] = await connection.execute<ResultSetHeader>(
-        `INSERT INTO users (name, email, password_hash, business_name)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO users (name, email, password_hash, business_name, is_demo)
+         VALUES (?, ?, ?, ?, 1)`,
         ["Demo User", email, passwordHash, "Demo Kirana"]
       );
       const [createdUsers] = await connection.execute<UserRow[]>(
-        `SELECT id, name, email, business_name, password_hash
+        `SELECT id, name, email, business_name, password_hash, is_demo
          FROM users WHERE id = ? LIMIT 1`,
         [insertResult.insertId]
       );
@@ -278,6 +347,7 @@ router.post("/auth/demo", async (_req: Request, res: Response) => {
       if (!user) {
         throw new Error("Unable to load the demo account.");
       }
+      await seedDemoWorkspace(connection, Number(user.id));
     }
 
     const userId = Number(user.id);
@@ -310,7 +380,7 @@ router.post("/auth/demo", async (_req: Request, res: Response) => {
 router.get("/auth/me", requireAuth, async (_req, res) => {
   try {
     const [rows] = await pool.execute<UserRow[]>(
-      `SELECT id, name, email, business_name, password_hash
+      `SELECT id, name, email, business_name, password_hash, is_demo
        FROM users WHERE id = ? LIMIT 1`,
       [res.locals.authUserId]
     );

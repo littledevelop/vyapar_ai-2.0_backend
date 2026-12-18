@@ -6,7 +6,10 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createCanvas } from "@napi-rs/canvas";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import pool from "../config/db.js";
-import { requireAuth } from "../middleware/auth.js";
+import {
+  requireAuth,
+  requireWritableAccount,
+} from "../middleware/auth.js";
 
 const router = Router();
 
@@ -621,7 +624,7 @@ function extractSavedItems(value: unknown, legacyItems?: unknown): string[] {
 }
 
 // Save bill to MySQL
-router.post("/bills", requireAuth, async (req, res) => {
+router.post("/bills", requireAuth, requireWritableAccount, async (req, res) => {
   try {
     const {
       shopName,
@@ -754,128 +757,158 @@ router.get("/bills", requireAuth, async (_req, res) => {
   }
 });
 
-router.patch("/bills/:id/review", requireAuth, async (req, res) => {
-  const billId = req.params.id;
-  const body: unknown = req.body;
-  if (
-    !/^[\w-]{1,100}$/.test(billId) ||
-    !isRecord(body)
-  ) {
-    res.status(400).json({ success: false, message: "Bill review details are invalid." });
-    return;
-  }
-
-  const { shopName, date, totalAmount, category } = body;
-  if (
-    typeof shopName !== "string" ||
-    !shopName.trim() ||
-    shopName.length > 255 ||
-    typeof date !== "string" ||
-    !isValidBillDate(date) ||
-    typeof totalAmount !== "number" ||
-    !Number.isFinite(totalAmount) ||
-    totalAmount < 0 ||
-    !isBillCategory(category)
-  ) {
-    res.status(400).json({ success: false, message: "Correct the bill details before confirming." });
-    return;
-  }
-
-  const normalizedShopName = shopName.trim();
-  try {
-    const [result] = await pool.execute<ResultSetHeader>(
-      `UPDATE bills
-       SET shop_name = ?,
-           bill_date = ?,
-           total_amount = ?,
-           category = ?,
-           review_status = 'APPROVED',
-           extracted_data = JSON_SET(
-             COALESCE(extracted_data, JSON_OBJECT()),
-             '$.shopName', ?,
-             '$.date', ?,
-             '$.totalAmount', ?,
-             '$.category', ?
-           )
-       WHERE id = ? AND user_id = ? AND review_status = 'PENDING'`,
-      [
-        normalizedShopName,
-        date,
-        totalAmount,
-        category,
-        normalizedShopName,
-        date,
-        totalAmount,
-        category,
-        billId,
-        res.locals.authUserId,
-      ]
-    );
-    if (result.affectedRows === 0) {
-      res.status(409).json({
+router.patch(
+  "/bills/:id/review",
+  requireAuth,
+  requireWritableAccount,
+  async (req, res) => {
+    const billId = req.params.id;
+    const body: unknown = req.body;
+    if (!/^[\w-]{1,100}$/.test(billId) || !isRecord(body)) {
+      res.status(400).json({
         success: false,
-        message: "This bill is no longer waiting for review.",
+        message: "Bill review details are invalid.",
       });
       return;
     }
-    res.json({ success: true, message: "Bill reviewed and included in totals." });
-  } catch (error) {
-    console.error("Review bill error:", error);
-    res.status(500).json({ success: false, message: "Unable to confirm this bill review." });
-  }
-});
 
-router.patch("/bills/:id", requireAuth, async (req, res) => {
-  const billId = req.params.id;
-  const category: unknown = req.body?.category;
-  if (!/^[\w-]{1,100}$/.test(billId) || !isBillCategory(category)) {
-    res.status(400).json({ success: false, message: "Bill update is invalid." });
-    return;
-  }
-
-  try {
-    const [result] = await pool.execute<ResultSetHeader>(
-      `UPDATE bills
-       SET category = ?
-       WHERE id = ? AND user_id = ?`,
-      [category, billId, res.locals.authUserId]
-    );
-    if (result.affectedRows === 0) {
-      res.status(404).json({ success: false, message: "Bill not found." });
-      return;
-    }
-    res.json({ success: true, message: "Bill updated." });
-  } catch (error) {
-    console.error("Update bill error:", error);
-    res.status(500).json({ success: false, message: "Unable to update bill." });
-  }
-});
-
-router.delete("/bills/:id", requireAuth, async (req, res) => {
-  const billId = req.params.id;
-  if (!/^[\w-]{1,100}$/.test(billId)) {
-    res.status(400).json({ success: false, message: "Bill ID is invalid." });
-    return;
-  }
-
-  try {
-    const [result] = await pool.execute<ResultSetHeader>(
-      "DELETE FROM bills WHERE id = ? AND user_id = ? AND review_status = 'APPROVED'",
-      [billId, res.locals.authUserId]
-    );
-    if (result.affectedRows === 0) {
-      res.status(404).json({
+    const { shopName, date, totalAmount, category } = body;
+    if (
+      typeof shopName !== "string" ||
+      !shopName.trim() ||
+      shopName.length > 255 ||
+      typeof date !== "string" ||
+      !isValidBillDate(date) ||
+      typeof totalAmount !== "number" ||
+      !Number.isFinite(totalAmount) ||
+      totalAmount < 0 ||
+      !isBillCategory(category)
+    ) {
+      res.status(400).json({
         success: false,
-        message: "Bill not found or is still awaiting review.",
+        message: "Correct the bill details before confirming.",
       });
       return;
     }
-    res.json({ success: true, message: "Bill deleted." });
-  } catch (error) {
-    console.error("Delete bill error:", error);
-    res.status(500).json({ success: false, message: "Unable to delete bill." });
+
+    const normalizedShopName = shopName.trim();
+    try {
+      const [result] = await pool.execute<ResultSetHeader>(
+        `UPDATE bills
+         SET shop_name = ?,
+             bill_date = ?,
+             total_amount = ?,
+             category = ?,
+             review_status = 'APPROVED',
+             extracted_data = JSON_SET(
+               COALESCE(extracted_data, JSON_OBJECT()),
+               '$.shopName', ?,
+               '$.date', ?,
+               '$.totalAmount', ?,
+               '$.category', ?
+             )
+         WHERE id = ? AND user_id = ? AND review_status = 'PENDING'`,
+        [
+          normalizedShopName,
+          date,
+          totalAmount,
+          category,
+          normalizedShopName,
+          date,
+          totalAmount,
+          category,
+          billId,
+          res.locals.authUserId,
+        ]
+      );
+      if (result.affectedRows === 0) {
+        res.status(409).json({
+          success: false,
+          message: "This bill is no longer waiting for review.",
+        });
+        return;
+      }
+      res.json({
+        success: true,
+        message: "Bill reviewed and included in totals.",
+      });
+    } catch (error) {
+      console.error("Review bill error:", error);
+      res.status(500).json({
+        success: false,
+        message: "Unable to confirm this bill review.",
+      });
+    }
   }
-});
+);
+
+router.patch(
+  "/bills/:id",
+  requireAuth,
+  requireWritableAccount,
+  async (req, res) => {
+    const billId = req.params.id;
+    const category: unknown = req.body?.category;
+    if (!/^[\w-]{1,100}$/.test(billId) || !isBillCategory(category)) {
+      res.status(400).json({
+        success: false,
+        message: "Bill update is invalid.",
+      });
+      return;
+    }
+
+    try {
+      const [result] = await pool.execute<ResultSetHeader>(
+        `UPDATE bills
+         SET category = ?
+         WHERE id = ? AND user_id = ?`,
+        [category, billId, res.locals.authUserId]
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({ success: false, message: "Bill not found." });
+        return;
+      }
+      res.json({ success: true, message: "Bill updated." });
+    } catch (error) {
+      console.error("Update bill error:", error);
+      res.status(500).json({ success: false, message: "Unable to update bill." });
+    }
+  }
+);
+
+router.delete(
+  "/bills/:id",
+  requireAuth,
+  requireWritableAccount,
+  async (req, res) => {
+    const billId = req.params.id;
+    if (!/^[\w-]{1,100}$/.test(billId)) {
+      res.status(400).json({
+        success: false,
+        message: "Bill ID is invalid.",
+      });
+      return;
+    }
+
+    try {
+      const [result] = await pool.execute<ResultSetHeader>(
+        "DELETE FROM bills WHERE id = ? AND user_id = ? AND review_status = 'APPROVED'",
+        [billId, res.locals.authUserId]
+      );
+      if (result.affectedRows === 0) {
+        res.status(404).json({
+          success: false,
+          message: "Bill not found or is still awaiting review.",
+        });
+        return;
+      }
+      res.json({ success: true, message: "Bill deleted." });
+    } catch (error) {
+      console.error("Delete bill error:", error);
+      res.status(500).json({ success: false, message: "Unable to delete bill." });
+    }
+  }
+);
 
 
 export default router;
