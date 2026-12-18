@@ -1,0 +1,27 @@
+# VyaparAI API
+
+This repository contains the Express/TypeScript API and the Render Blueprint.
+
+## Render deployment
+
+Deploy this repository's `render.yaml` as a Render Blueprint. It creates:
+
+- The API web service, with `/api/health` as its health check.
+- A private MySQL 8 service with a 10 GB persistent disk. Its initial database schema is loaded from `database/render-mysql/schema.sql`.
+
+Set `FRONTEND_URL` in the API service to the exact Vercel origin. The database host and generated password are referenced from the private MySQL service; they are not committed to this repository.
+
+The MySQL service is self-managed and its compute plan and disk are billable. Configure regular logical backups with `mysqldump`; do not rely on disk snapshots alone to restore a live database. Existing local database records are not copied automatically.
+
+Add `OPENAI_API_KEY` to the API service's secret environment variables only if you want the OpenAI-backed assistant features.
+
+## Local development
+
+Create `backend/.env` with the MySQL connection settings, then run:
+
+```powershell
+npm install
+npm run dev
+```
+
+Never commit `.env` files or provider credentials.

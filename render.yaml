@@ -1,0 +1,51 @@
+services:
+  - type: pserv
+    name: vyapar-ai-mysql
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    autoDeployTrigger: off
+    dockerfilePath: database/render-mysql/Dockerfile
+    disk:
+      name: mysql-data
+      mountPath: /var/lib/mysql
+      sizeGB: 10
+    envVars:
+      - key: MYSQL_DATABASE
+        value: vyaparai_db
+      - key: MYSQL_USER
+        value: vyapar_ai_app
+      - key: MYSQL_PASSWORD
+        generateValue: true
+      - key: MYSQL_ROOT_PASSWORD
+        generateValue: true
+  - type: web
+    name: vyapar-ai-api
+    runtime: node
+    region: singapore
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FRONTEND_URL
+        sync: false
+      - key: DB_HOST
+        fromService:
+          type: pserv
+          name: vyapar-ai-mysql
+          property: host
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_USER
+        value: vyapar_ai_app
+      - key: DB_PASSWORD
+        fromService:
+          type: pserv
+          name: vyapar-ai-mysql
+          envVarKey: MYSQL_PASSWORD
+      - key: DB_NAME
+        value: vyaparai_db
+      - key: DB_SSL
+        value: "false"
