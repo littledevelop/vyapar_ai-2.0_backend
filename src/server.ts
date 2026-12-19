@@ -61,6 +61,6 @@ try {
 } catch (error) {
   console.error("Database schema initialization failed:", error);
   throw new Error(
-    "Database startup blocked: ensure the users table has the is_demo column.",
+    "Database startup blocked: required account, inventory, or statement schema could not be prepared.",
   );
 }

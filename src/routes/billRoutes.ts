@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 import multer from "multer";
-import { createWorker, PSM } from "tesseract.js";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { createCanvas } from "@napi-rs/canvas";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import pool from "../config/db.js";
+import {
+  extractTextFromImage,
+  extractTextFromPdf,
+} from "../lib/documentText.js";
 import {
   requireAuth,
   requireWritableAccount,
@@ -405,79 +406,6 @@ let totalAmount: number | null = parseAmountInWords(text);
 }
 
 
-
-async function extractTextFromImage(
-  buffer: Buffer
-): Promise<{ text: string; confidence: number }> {
-  const worker = await createWorker("eng");
-
-  try {
-    await worker.setParameters({
-  tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-  preserve_interword_spaces: "1",
-});
-
-    const result = await worker.recognize(buffer);
-
-    return {
-      text: result.data.text,
-      confidence: result.data.confidence,
-    };
-  } finally {
-    await worker.terminate();
-  }
-}
-
-
-async function extractTextFromPdf(buffer: Buffer): Promise<{ text: string; confidence: number }> {
-  const pdf = await getDocument({
-    data: new Uint8Array(buffer),
-    useSystemFonts: true,
-  }).promise;
-
-  const worker = await createWorker("eng+hin+guj");
-  const extractedPages: string[] = [];
-  const confidenceScores: number[] = [];
-
-  try {
-    const pageCount = Math.min(pdf.numPages, 5);
-
-    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
-      const page = await pdf.getPage(pageNumber);
-      const viewport = page.getViewport({ scale: 2 });
-
-      const canvas = createCanvas(
-        Math.ceil(viewport.width),
-        Math.ceil(viewport.height)
-      );
-
-      const context = canvas.getContext("2d");
-
-      await page.render({
-        canvas: canvas as never,
-        canvasContext: context as never,
-        viewport,
-      }).promise;
-
-      const imageBuffer = canvas.toBuffer("image/png");
-      const result = await worker.recognize(imageBuffer);
-
-      extractedPages.push(result.data.text);
-      confidenceScores.push(result.data.confidence);
-    }
-  } finally {
-    await worker.terminate();
-  }
-
-  const averageConfidence = confidenceScores.length
-    ? confidenceScores.reduce((sum, value) => sum + value, 0) / confidenceScores.length
-    : 0;
-
-  return {
-    text: extractedPages.join("\n"),
-    confidence: averageConfidence,
-  };
-}
 
 router.post(
   "/extract-bill",

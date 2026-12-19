@@ -40,9 +40,22 @@ type ProductPerformanceSummary = {
   name: string;
   quantitySold: number;
   salesRevenue: number;
+  grossProfit: number | null;
+  unitCost: number | null;
+  salePrice: number | null;
 };
 
 type BusinessSnapshot = {
+  cashFlow: {
+    period: "day" | "week" | "month";
+    received: number;
+    paid: number;
+    closingCash: number;
+  };
+  bankFlow: {
+    received: number;
+    paid: number;
+  };
   totals: {
     sales: number;
     purchases: number;
@@ -188,7 +201,16 @@ function normalizeSnapshot(value: unknown): BusinessSnapshot | null {
       product.name.trim().length === 0 ||
       product.name.length > 120 ||
       !validNonNegative(product.quantitySold) ||
-      !validNonNegative(product.salesRevenue)
+      !validNonNegative(product.salesRevenue) ||
+      (product.grossProfit !== undefined &&
+        product.grossProfit !== null &&
+        !validFinite(product.grossProfit)) ||
+      (product.unitCost !== undefined &&
+        product.unitCost !== null &&
+        !validNonNegative(product.unitCost)) ||
+      (product.salePrice !== undefined &&
+        product.salePrice !== null &&
+        !validNonNegative(product.salePrice))
     ) {
       return null;
     }
@@ -196,10 +218,36 @@ function normalizeSnapshot(value: unknown): BusinessSnapshot | null {
       name: product.name.trim(),
       quantitySold: product.quantitySold,
       salesRevenue: product.salesRevenue,
+      grossProfit:
+        typeof product.grossProfit === "number" ? product.grossProfit : null,
+      unitCost:
+        typeof product.unitCost === "number" ? product.unitCost : null,
+      salePrice:
+        typeof product.salePrice === "number" ? product.salePrice : null,
     });
   }
 
+  const cashFlow = isRecord(value.cashFlow) ? value.cashFlow : {};
+  const bankFlow = isRecord(value.bankFlow) ? value.bankFlow : {};
+  const normalizedCashFlow: BusinessSnapshot["cashFlow"] = {
+    period:
+      cashFlow.period === "week"
+        ? "week"
+        : cashFlow.period === "month"
+        ? cashFlow.period
+        : "day",
+    received: validNonNegative(cashFlow.received) ? cashFlow.received : 0,
+    paid: validNonNegative(cashFlow.paid) ? cashFlow.paid : 0,
+    closingCash: validFinite(cashFlow.closingCash) ? cashFlow.closingCash : 0,
+  };
+  const normalizedBankFlow = {
+    received: validNonNegative(bankFlow.received) ? bankFlow.received : 0,
+    paid: validNonNegative(bankFlow.paid) ? bankFlow.paid : 0,
+  };
+
   return {
+    cashFlow: normalizedCashFlow,
+    bankFlow: normalizedBankFlow,
     totals: {
       sales: totals.sales,
       purchases: totals.purchases,
@@ -402,10 +450,6 @@ router.post(
       (p) => p.stock <= p.lowStockAt
     );
 
-    const bestProduct = [...snapshot.productPerformance].sort(
-      (a, b) => b.quantitySold - a.quantitySold
-    )[0];
-
     const latestMonth = snapshot.monthly.at(-1);
     const previousMonth =
       snapshot.monthly.length > 1
@@ -414,12 +458,27 @@ router.post(
 
     const q = question.toLowerCase();
     const asksStock = /stock|inventory|स्टॉक|माल|જથ્થો|સ્ટોક/.test(q);
-    const asksProduct = /product|best.sell|top.sell|પ્રોડક્ટ|વધારે વેચ|उत्पाद|ज्यादा बिक/.test(q);
+    const mentionedProduct = snapshot.productPerformance.find((product) =>
+      q.includes(product.name.toLowerCase()),
+    );
+    const asksProduct =
+      /product|book|item|best.sell|top.sell|કિતાબ|ચોપડી|પ્રોડક્ટ|વધારે વેચ|उत्पाद|ज्यादा बिक|किताब|पुस्तक/.test(q) ||
+      Boolean(mentionedProduct);
+    const bestProduct =
+      mentionedProduct ??
+      [...snapshot.productPerformance].sort(
+        (a, b) => b.quantitySold - a.quantitySold,
+      )[0];
     const asksMonth = /month|monthly|trend|महिना|महीने|મહિનો|માસિક/.test(q);
     const asksProfit = /profit|નફો|मुनाफा|लाभ/.test(q);
     const asksExpense = /expense|खर्च|ખર્ચ/.test(q);
     const asksPurchase = /purchase|ખરીદી|खरीद/.test(q);
     const asksSale = /sale|sales|revenue|વેચાણ|बिक्री|सेल/.test(q);
+    const asksBank = /bank|statement|બેંક|બેન્ક|बैंक/.test(q);
+    const asksCashFlow =
+      /cash flow|money in|money out|रोकड़|नकद प्रवाह|રોકડ પ્રવાહ/.test(q);
+    const cashFlowNet = snapshot.cashFlow.received - snapshot.cashFlow.paid;
+    const bankFlowNet = snapshot.bankFlow.received - snapshot.bankFlow.paid;
 
     let answer = "";
 
@@ -430,7 +489,7 @@ router.post(
           : `હાલમાં કોઈ ઉત્પાદન ઓછા સ્ટોકમાં નથી. કુલ ${snapshot.inventory.length} ઉત્પાદનોની માહિતી ઉપલબ્ધ છે.`;
       } else if (asksProduct) {
         answer = bestProduct
-          ? `સૌથી વધુ વેચાયેલ ઉત્પાદન ${bestProduct.name} છે. ${bestProduct.quantitySold} યુનિટ વેચાયા અને વેચાણ ${money(bestProduct.salesRevenue)} થયું.`
+          ? `${bestProduct.name}: ખરીદીનો સરેરાશ ખર્ચ ${bestProduct.unitCost === null ? "નોંધાયો નથી" : `${money(bestProduct.unitCost)} પ્રતિ યુનિટ`}, સૂચિત વેચાણ ભાવ ${bestProduct.salePrice === null ? "સેટ નથી" : `${money(bestProduct.salePrice)} પ્રતિ યુનિટ`}. ${bestProduct.quantitySold} યુનિટ વેચાયા અને કુલ વેચાણ ${money(bestProduct.salesRevenue)} થયું.${bestProduct.grossProfit === null ? " ખરીદીનો ખર્ચ નોંધાયો નથી, તેથી નફો ગણાવી શકાયો નથી." : ` અંદાજિત ગ્રોસ નફો ${money(bestProduct.grossProfit)} છે.`}`
           : "હજુ સુધી ઉત્પાદન સાથે જોડાયેલ વેચાણ ઉપલબ્ધ નથી.";
       } else if (asksMonth) {
         answer = latestMonth
@@ -439,6 +498,10 @@ router.post(
         if (previousMonth && latestMonth) {
           answer += ` અગાઉના મહિના (${previousMonth.month}) નું અંદાજિત પરિણામ ${money(previousMonth.netProfit)} હતું.`;
         }
+      } else if (asksBank) {
+        answer = `અપલોડ કરેલા બેંક સ્ટેટમેન્ટ મુજબ કુલ આવક ${money(snapshot.bankFlow.received)} અને કુલ જાવક ${money(snapshot.bankFlow.paid)} છે. નેટ બેંક હલનચલન ${money(bankFlowNet)} છે. ટ્રાન્સફર કેશ ફ્લોમાં રહે છે; વર્ગીકૃત વેચાણ, ખરીદી અથવા ખર્ચ જ નાણાકીય વિશ્લેષણમાં જાય છે.`;
+      } else if (asksCashFlow) {
+        answer = `${snapshot.cashFlow.period} માટે મળેલી રકમ ${money(snapshot.cashFlow.received)}, ચૂકવેલી રકમ ${money(snapshot.cashFlow.paid)} અને અંદાજિત બંધ રોકડ ${money(snapshot.cashFlow.closingCash)} છે. નેટ હલનચલન ${money(cashFlowNet)} છે.`;
       } else if (asksProfit) {
         answer = `કુલ વેચાણ ${money(snapshot.totals.sales)}, ખરીદી ${money(snapshot.totals.purchases)}, ખર્ચ ${money(snapshot.totals.expenses)} અને અંદાજિત રોકડ-આધારિત પરિણામ ${money(snapshot.totals.netProfit)} છે. ખરીદીની રકમ તરત બાદ થાય છે; સ્ટોકનું મૂલ્યાંકન થતું નથી.`;
       } else if (asksExpense) {
@@ -457,7 +520,7 @@ router.post(
           : `अभी कोई प्रोडक्ट कम स्टॉक में नहीं है। कुल ${snapshot.inventory.length} प्रोडक्ट की जानकारी उपलब्ध है।`;
       } else if (asksProduct) {
         answer = bestProduct
-          ? `सबसे ज्यादा बिकने वाला प्रोडक्ट ${bestProduct.name} है। ${bestProduct.quantitySold} यूनिट बिकीं और बिक्री ${money(bestProduct.salesRevenue)} हुई।`
+          ? `${bestProduct.name}: औसत खरीद लागत ${bestProduct.unitCost === null ? "दर्ज नहीं" : `${money(bestProduct.unitCost)} प्रति यूनिट`}, तय बिक्री मूल्य ${bestProduct.salePrice === null ? "सेट नहीं" : `${money(bestProduct.salePrice)} प्रति यूनिट`}. ${bestProduct.quantitySold} यूनिट बिकीं और कुल बिक्री ${money(bestProduct.salesRevenue)} हुई।${bestProduct.grossProfit === null ? " खरीद लागत दर्ज नहीं है, इसलिए लाभ नहीं निकाला जा सका।" : ` अनुमानित सकल लाभ ${money(bestProduct.grossProfit)} है।`}`
           : "अभी किसी प्रोडक्ट से जुड़ी बिक्री उपलब्ध नहीं है।";
       } else if (asksMonth) {
         answer = latestMonth
@@ -466,6 +529,10 @@ router.post(
         if (previousMonth && latestMonth) {
           answer += ` पिछले महीने (${previousMonth.month}) का अनुमानित परिणाम ${money(previousMonth.netProfit)} था।`;
         }
+      } else if (asksBank) {
+        answer = `अपलोड किए गए बैंक स्टेटमेंट में कुल पैसा आया ${money(snapshot.bankFlow.received)} और कुल पैसा गया ${money(snapshot.bankFlow.paid)}। नेट बैंक मूवमेंट ${money(bankFlowNet)} है। ट्रांसफर केवल कैश फ्लो में रहता है; वित्तीय विश्लेषण में वही बिक्री, खरीद या खर्च जाता है जिसे वर्गीकृत किया गया है।`;
+      } else if (asksCashFlow) {
+        answer = `${snapshot.cashFlow.period} में पैसा आया ${money(snapshot.cashFlow.received)}, पैसा गया ${money(snapshot.cashFlow.paid)} और अनुमानित बंद नकद ${money(snapshot.cashFlow.closingCash)} है। नेट मूवमेंट ${money(cashFlowNet)} है।`;
       } else if (asksProfit) {
         answer = `कुल बिक्री ${money(snapshot.totals.sales)}, खरीद ${money(snapshot.totals.purchases)}, खर्च ${money(snapshot.totals.expenses)} और अनुमानित नकद-आधारित परिणाम ${money(snapshot.totals.netProfit)} है। खरीद को दर्ज होते ही घटाया जाता है; स्टॉक का मूल्यांकन शामिल नहीं है।`;
       } else if (asksExpense) {
@@ -484,7 +551,7 @@ router.post(
           : `No products are currently below their reorder level. Inventory contains ${snapshot.inventory.length} products.`;
       } else if (asksProduct) {
         answer = bestProduct
-          ? `Your best-selling linked product is ${bestProduct.name}. ${bestProduct.quantitySold} units sold, generating ${money(bestProduct.salesRevenue)}.`
+          ? `${bestProduct.name}: average purchase cost ${bestProduct.unitCost === null ? "not recorded" : `${money(bestProduct.unitCost)} per unit`}, default selling price ${bestProduct.salePrice === null ? "not set" : `${money(bestProduct.salePrice)} per unit`}. ${bestProduct.quantitySold} units sold for ${money(bestProduct.salesRevenue)}.${bestProduct.grossProfit === null ? " Purchase cost was not recorded, so gross profit is unavailable." : ` Estimated gross profit is ${money(bestProduct.grossProfit)}.`}`
           : "No product-linked sales are available yet.";
       } else if (asksMonth) {
         answer = latestMonth
@@ -493,6 +560,10 @@ router.post(
         if (previousMonth && latestMonth) {
           answer += ` Previous month (${previousMonth.month}) estimated result was ${money(previousMonth.netProfit)}.`;
         }
+      } else if (asksBank) {
+        answer = `The uploaded bank statement shows ${money(snapshot.bankFlow.received)} received and ${money(snapshot.bankFlow.paid)} paid, for a net bank movement of ${money(bankFlowNet)}. Transfers remain cash-flow-only; only rows classified as sale, purchase, or expense affect financial analytics.`;
+      } else if (asksCashFlow) {
+        answer = `For this ${snapshot.cashFlow.period}, money received is ${money(snapshot.cashFlow.received)}, money paid is ${money(snapshot.cashFlow.paid)}, and estimated closing cash is ${money(snapshot.cashFlow.closingCash)}. Net movement is ${money(cashFlowNet)}.`;
       } else if (asksProfit) {
         answer = `Total sales: ${money(snapshot.totals.sales)}. Purchases: ${money(snapshot.totals.purchases)}. Expenses: ${money(snapshot.totals.expenses)}. Estimated cash-basis result: ${money(snapshot.totals.netProfit)}. Purchases are deducted when recorded; inventory value is not calculated.`;
       } else if (asksExpense) {
