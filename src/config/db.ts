@@ -27,5 +27,22 @@ const pool = mysql.createPool({
   queueLimit: 0,
 });
 
+export async function ensureDatabaseSchema(): Promise<void> {
+  const [rows] = await pool.execute(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = DATABASE()
+       AND table_name = 'users'
+       AND column_name = 'is_demo'
+     LIMIT 1`,
+  );
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    await pool.execute(
+      "ALTER TABLE users ADD COLUMN is_demo TINYINT(1) NOT NULL DEFAULT 0 AFTER email",
+    );
+  }
+}
+
 export default pool;
 

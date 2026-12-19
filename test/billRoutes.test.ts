@@ -38,3 +38,14 @@ test("continues to parse a labeled numeric total", () => {
 
   assert.equal(parseBillText(text, 90).totalAmount, 1_032_000);
 });
+
+test("parses an AED total without confusing the invoice quantity", () => {
+  const text = [
+    "Jehan Electronics",
+    "Total",
+    "1 nos",
+    "AED 20,000.00",
+  ].join("\n");
+
+  assert.equal(parseBillText(text, 90).totalAmount, 20_000);
+});

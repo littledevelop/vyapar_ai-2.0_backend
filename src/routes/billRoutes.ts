@@ -272,7 +272,7 @@ console.log("FINAL PARSED DATE:", date || "Not found");
   /^\s*total\b/i,
   ];
 const amountRegex =
-  /(?:₹|rs\.?|inr|aed|usd)?\s*(\d[\d.,]*)/i;
+  /(?:₹|rs\.?|inr|aed|usd)\s*(\d[\d.,]*)|(?:^|\s)(\d[\d.,]*)/i;
 
   // First priority: amount written in words.
 // This prevents quantity values such as "1 nos"
@@ -283,13 +283,18 @@ let totalAmount: number | null = parseAmountInWords(text);
   for (const pattern of totalPatterns) {
     for (let i = 0; i < lines.length; i++) {
       if (pattern.test(lines[i])) {
-        const candidates = [lines[i], lines[i + 1] || ""];
+        const candidates = [
+          lines[i],
+          lines[i + 1] || "",
+          lines[i + 2] || "",
+          lines[i + 3] || "",
+        ];
 
         for (const candidate of candidates) {
           const match = candidate.match(amountRegex);
 
           if (match) {
-            const amount = parseAmount(match[1]);
+            const amount = parseAmount(match[1] || match[2] || "");
 
             // Ignore quantity-only values like "1 nos".
             if (

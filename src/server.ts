@@ -6,7 +6,7 @@ import authRoutes from "./routes/authRoutes.js";
 import operationsRoutes from "./routes/operationsRoutes.js";
 import assistantRoutes from "./routes/assistantRoutes.js";
 dotenv.config();
-import pool from "./config/db.js";
+import pool, { ensureDatabaseSchema } from "./config/db.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || "5000");
@@ -53,6 +53,14 @@ app.get("/api/health", async (_req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+try {
+  await ensureDatabaseSchema();
+  app.listen(PORT, () => {
     console.log(`VyaparAI PRO backend is running on port ${PORT}`);
-});
+  });
+} catch (error) {
+  console.error("Database schema initialization failed:", error);
+  throw new Error(
+    "Database startup blocked: ensure the users table has the is_demo column.",
+  );
+}
